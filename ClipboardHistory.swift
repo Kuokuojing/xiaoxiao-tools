@@ -10,6 +10,7 @@ struct ClipboardEntry: Identifiable {
     let date: Date
     let title: String
     let kind: ClipboardKind
+    let hasTextRepresentation: Bool
 }
 
 private struct ArchiveError: LocalizedError {
@@ -270,14 +271,19 @@ final class ClipboardHistory {
             try autoreleasepool {
                 poll()
                 let db = try ClipboardDatabase(directory: directory)
-                let entries = try db.statement("SELECT uuid,moment,title,kind FROM copies ORDER BY seq DESC LIMIT 10") { s in
+                let entries = try db.statement("""
+                    SELECT uuid, moment, title, kind, EXISTS (
+                        SELECT 1 FROM formats WHERE copy=c.seq AND flavor IN (\(ClipboardText.sqlTypes))
+                    ) FROM copies c ORDER BY seq DESC LIMIT 10
+                    """) { s in
                     var entries = [ClipboardEntry]()
                     var status = sqlite3_step(s)
                     while status == SQLITE_ROW {
                         if let id = UUID(uuidString: ClipboardDatabase.text(s, 0)),
                            let kind = ClipboardKind(rawValue: ClipboardDatabase.text(s, 3)) {
                             entries.append(ClipboardEntry(id: id, date: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)),
-                                                          title: ClipboardDatabase.text(s, 2), kind: kind))
+                                                          title: ClipboardDatabase.text(s, 2), kind: kind,
+                                                          hasTextRepresentation: sqlite3_column_int(s, 4) != 0))
                         }
                         status = sqlite3_step(s)
                     }
@@ -305,12 +311,48 @@ final class ClipboardHistory {
         }
     }
 
-    func restore(_ entry: ClipboardEntry) throws {
+    private func plainTextItem(for entry: ClipboardEntry, in db: ClipboardDatabase) throws -> NSPasteboardItem {
+        // Sort metadata only. Load one representation at a time and skip images and rich
+        // alternatives as soon as an item has readable text.
+        let text = try db.statement("""
+            SELECT f.item, f.flavor, f.rowid FROM formats f JOIN copies c ON f.copy=c.seq
+            WHERE c.uuid=? AND f.flavor IN (\(ClipboardText.sqlTypes))
+            ORDER BY f.item, CASE f.flavor \(ClipboardText.sqlPriority) END
+            """) { formats in
+            try db.bind(entry.id.uuidString, to: 1, in: formats)
+            return try db.statement("SELECT bytes FROM formats WHERE rowid=?") { payload in
+                var pieces = [String]()
+                var lastConverted: Int64?
+                var status = sqlite3_step(formats)
+                while status == SQLITE_ROW {
+                    let item = sqlite3_column_int64(formats, 0)
+                    if lastConverted != item {
+                        let type = NSPasteboard.PasteboardType(ClipboardDatabase.text(formats, 1))
+                        try db.check(sqlite3_bind_int64(payload, 1, sqlite3_column_int64(formats, 2)))
+                        try db.check(sqlite3_step(payload), expecting: SQLITE_ROW)
+                        let value = autoreleasepool { ClipboardText.string(from: ClipboardDatabase.data(payload, 0), type: type) }
+                        try db.check(sqlite3_reset(payload))
+                        if let value, !value.isEmpty { pieces.append(value); lastConverted = item }
+                    }
+                    status = sqlite3_step(formats)
+                }
+                try db.check(status, expecting: SQLITE_DONE)
+                return pieces.joined(separator: "\n")
+            }
+        }
+        let plain = NSPasteboardItem()
+        guard !text.isEmpty, plain.setString(text, forType: .string) else {
+            throw ArchiveError("这条记录没有可粘贴的文本。")
+        }
+        return plain
+    }
+
+    func restore(_ entry: ClipboardEntry, plainTextOnly: Bool = false) throws {
         try queue.sync {
             try autoreleasepool {
                 poll()
                 let db = try ClipboardDatabase(directory: directory)
-                let items = try db.statement("""
+                let items = plainTextOnly ? [try plainTextItem(for: entry, in: db)] : try db.statement("""
                     SELECT f.item,f.flavor,f.bytes FROM formats f JOIN copies c ON f.copy=c.seq
                     WHERE c.uuid=? ORDER BY f.rowid
                     """) { s in

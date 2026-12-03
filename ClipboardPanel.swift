@@ -14,6 +14,31 @@ private final class HistoryPanel: NSPanel {
     }
 }
 
+private final class PlainTextCell: NSTableCellView {
+    let button = NSButton(title: "粘贴纯文本", target: nil, action: nil)
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if hoverArea == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverArea = area
+        }
+        if let window {
+            button.isHidden = !visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { button.isHidden = false }
+    override func mouseExited(with event: NSEvent) { button.isHidden = true }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { button.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .linkColor }
+    }
+}
+
 private final class HistoryTable: NSTableView {
     var choose: ((Int) -> Void)?
 
@@ -22,6 +47,12 @@ private final class HistoryTable: NSTableView {
     override func mouseDown(with event: NSEvent) {
         let index = row(at: convert(event.locationInWindow, from: nil))
         guard index >= 0 else { return }
+        // NSTableView can receive the click even when it lands on a cell control.
+        if let cell = view(atColumn: 0, row: index, makeIfNecessary: false) as? PlainTextCell,
+           !cell.button.isHidden, cell.button.bounds.contains(cell.button.convert(event.locationInWindow, from: nil)) {
+            cell.button.performClick(nil)
+            return
+        }
         choose?(index)
     }
 
@@ -140,6 +171,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
+        panel.acceptsMouseMovedEvents = true
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -246,7 +278,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         guard entries.indices.contains(row) else { return nil }
         let entry = entries[row]
-        let cell = NSTableCellView()
+        let plainCell = entry.hasTextRepresentation ? PlainTextCell() : nil
+        let cell = plainCell ?? NSTableCellView()
         let key = NSTextField(labelWithString: row == 9 ? "0" : String(row + 1))
         key.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         key.textColor = .secondaryLabelColor
@@ -266,7 +299,27 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
         let title = NSTextField(labelWithString: entry.title)
         title.lineBreakMode = .byTruncatingTail
         title.font = .systemFont(ofSize: 14)
-        for view in [key, icon, title] as [NSView] {
+        let textRow = NSStackView(views: [title])
+        textRow.orientation = .horizontal
+        textRow.distribution = .fill
+        textRow.alignment = .centerY
+        textRow.spacing = 8
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if let button = plainCell?.button {
+            button.tag = row
+            button.target = self
+            button.action = #selector(pastePlainText(_:))
+            button.bezelStyle = .inline
+            button.isBordered = false
+            button.contentTintColor = .linkColor
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 26).isActive = true
+            button.isHidden = true
+            textRow.addArrangedSubview(button)
+        }
+        for view in [key, icon, textRow] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(view)
         }
@@ -278,9 +331,9 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
             icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 27),
             icon.heightAnchor.constraint(equalToConstant: 27),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
-            title.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -10),
-            title.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            textRow.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            textRow.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -10),
+            textRow.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         cell.textField = title
         cell.setAccessibilityLabel("\(key.stringValue)，\(entry.title)")
@@ -304,6 +357,11 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
     @objc private func dismissPanel() { panel?.close() }
 
     @objc private func clicked(_ sender: NSTableView) { choose(sender.clickedRow) }
+
+    @objc private func pastePlainText(_ sender: NSButton) {
+        guard entries.indices.contains(sender.tag) else { return }
+        restoreAndPaste(entries[sender.tag], into: destination, plainTextOnly: true)
+    }
 
     @objc func requestPasteAccess() {
         panel?.close()
@@ -333,8 +391,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
         restoreAndPaste(entries[row], into: destination)
     }
 
-    func restoreAndPaste(_ entry: ClipboardEntry, into target: NSRunningApplication?) {
-        do { try history.restore(entry) }
+    func restoreAndPaste(_ entry: ClipboardEntry, into target: NSRunningApplication?, plainTextOnly: Bool = false) {
+        do { try history.restore(entry, plainTextOnly: plainTextOnly) }
         catch {
             panel?.close()
             let warning = NSAlert()

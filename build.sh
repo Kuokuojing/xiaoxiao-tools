@@ -13,6 +13,6 @@ xcrun actool --compile "$PWD/$bundle/Resources" --platform macosx --target-devic
     --output-partial-info-plist "$icon_info" "$PWD/Resources/AppIcon.icon"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 \
     -module-cache-path "${TMPDIR:-/tmp}/wifiswitch-module-cache" \
-    Profile.swift Network.swift Editor.swift ClipboardHistory.swift ClipboardShortcut.swift ClipboardPanel.swift ClipboardMenu.swift main.swift -o "$bundle/MacOS/小小工具"
+    Profile.swift Network.swift Editor.swift ClipboardText.swift ClipboardHistory.swift ClipboardShortcut.swift ClipboardPanel.swift ClipboardMenu.swift main.swift -o "$bundle/MacOS/小小工具"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --strict "$app"
