@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>小小工具</string>
+    <key>CFBundleIdentifier</key><string>local.kuokuo.wifiswitch</string>
+    <key>CFBundleName</key><string>小小工具</string>
+    <key>CFBundleDisplayName</key><string>小小工具</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleIconName</key><string>AppIcon</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>13</string>
+    <key>CFBundleShortVersionString</key><string>2.1.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSLocationUsageDescription</key><string>macOS 需要定位权限才能读取 Wi-Fi 名称。小小工具用名称匹配你保存的 IP、网关和 DNS 配置。</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>macOS 需要定位权限才能读取 Wi-Fi 名称。小小工具用名称匹配你保存的 IP、网关和 DNS 配置。</string>
+</dict>
+</plist>

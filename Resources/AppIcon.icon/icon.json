@@ -1,0 +1,18 @@
+{
+  "fill": { "solid": "extended-srgb:0.987,0.590,0.676,1.000" },
+  "groups": [
+    {
+      "name": "Skull",
+      "layers": [
+        {
+          "image-name": "小小阔-马卡龙.png",
+          "name": "Macaron",
+          "position": { "scale": 0.91, "translation-in-points": [0, 0] }
+        }
+      ],
+      "specular": false,
+      "translucency": { "enabled": false, "value": 0.5 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

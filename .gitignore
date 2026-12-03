@@ -1,0 +1,6 @@
+.DS_Store
+*.app/
+*.zip
+/Resources/AppIcon.icns
+/Resources/小小阔-马卡龙.png
+/Resources/AppIcon-preview.png
