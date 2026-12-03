@@ -426,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(.separator())
         let settings = menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: "")
         settings.target = self
+        settings.image = nil
         if #available(macOS 27.0, *) { settings.preferredImageVisibility = .hidden }
         menu.addItem(withTitle: "退出", action: #selector(quit), keyEquivalent: "").target = self
     }
