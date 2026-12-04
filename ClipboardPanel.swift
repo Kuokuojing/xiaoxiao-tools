@@ -44,6 +44,13 @@ private final class HistoryTable: NSTableView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit is NSButton { return hit }
+        // Labels and image thumbnails are part of the same clickable row.
+        return row(at: convert(point, from: superview)) >= 0 ? self : hit
+    }
+
     override func mouseDown(with event: NSEvent) {
         let index = row(at: convert(event.locationInWindow, from: nil))
         guard index >= 0 else { return }
@@ -83,9 +90,12 @@ private final class HistoryScrollView: NSScrollView {
 }
 
 final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private enum PasteFailure: Error { case permissionRequired, unavailable }
     private static let signature: OSType = 0x58584B56  // XXKV
     private let history: ClipboardHistory
-    private let paste: (NSRunningApplication) -> Void
+    private let paste: (NSRunningApplication) throws -> Void
+    private var pasteRequest = 0
+    private var explainedPastePermission = false
     private(set) var shortcut = ClipboardShortcut.load()
     private var hotKeyID: UInt32 = 0
     private var hotKey: EventHotKeyRef?
@@ -95,7 +105,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
     private var entries: [ClipboardEntry] = []
     private var destination: NSRunningApplication?
 
-    init(history: ClipboardHistory, paste: @escaping (NSRunningApplication) -> Void = ClipboardPanelController.pasteInto) {
+    init(history: ClipboardHistory, paste: @escaping (NSRunningApplication) throws -> Void = ClipboardPanelController.pasteInto) {
         self.history = history
         self.paste = paste
     }
@@ -151,6 +161,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
     deinit { unregisterShortcut() }
 
     func show(for front: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
+        pasteRequest &+= 1
         if let panel { panel.makeKeyAndOrderFront(nil); return }
         var message = ""
         do { entries = try history.recent() }
@@ -392,7 +403,9 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
     }
 
     func restoreAndPaste(_ entry: ClipboardEntry, into target: NSRunningApplication?, plainTextOnly: Bool = false) {
-        do { try history.restore(entry, plainTextOnly: plainTextOnly) }
+        pasteRequest &+= 1
+        let change: Int
+        do { change = try history.restore(entry, plainTextOnly: plainTextOnly) }
         catch {
             panel?.close()
             let warning = NSAlert()
@@ -403,23 +416,73 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate, NSTableViewDat
             return
         }
         panel?.close()
-        guard let target, !target.isTerminated else { return }
-        // Let the panel or tracking menu give keyboard focus back to the
-        // original app; a subsequent app switch cancels the synthetic paste.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [paste] in
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier else { return }
-            paste(target)
+        guard let target else { return }
+        let request = pasteRequest
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        var yielded = false
+        func deliver() {
+            guard request == pasteRequest, !target.isTerminated, history.isCurrent(change) else { return }
+            let front = NSWorkspace.shared.frontmostApplication
+            if front == target {
+                do {
+                    try paste(target)
+                    explainedPastePermission = false
+                } catch PasteFailure.permissionRequired {
+                    explainPastePermission(for: target)
+                } catch {
+                    showManualPasteNotice(for: target)
+                }
+                return
+            }
+            // A brief handoff to this utility (or no front app yet) can happen
+            // as the panel closes. Never reactivate over a different app.
+            guard front == nil || front == .current else { return }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                showManualPasteNotice(for: target)
+                return
+            }
+            if front == .current && !yielded {
+                yielded = true
+                NSApp.yieldActivation(to: target)
+                target.activate(options: [])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: deliver)
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: deliver)
     }
 
-    static func pasteInto(_ target: NSRunningApplication) {
+    private func explainPastePermission(for target: NSRunningApplication) {
+        guard !explainedPastePermission else { return }
+        explainedPastePermission = true
+        let alert = NSAlert()
+        alert.messageText = "自动粘贴需要辅助功能权限"
+        alert.informativeText = "内容已放到剪贴板。请在「系统设置 → 隐私与安全性 → 辅助功能」允许「小小工具」。也可以回到原输入框按 ⌘V。"
+        alert.addButton(withTitle: "前往授权…")
+        alert.addButton(withTitle: "手动粘贴")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { requestPasteAccess() }
+        else if NSWorkspace.shared.frontmostApplication == .current { target.activate(options: []) }
+    }
+
+    private func showManualPasteNotice(for target: NSRunningApplication) {
+        let alert = NSAlert()
+        alert.messageText = "内容已复制到剪贴板"
+        alert.informativeText = "请点回原来的输入框，按 ⌘V 粘贴。"
+        alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        if NSWorkspace.shared.frontmostApplication == .current { target.activate(options: []) }
+    }
+
+    static func pasteInto(_ target: NSRunningApplication) throws {
         if target.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-            NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+            guard NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) else { throw PasteFailure.unavailable }
             return
         }
-        guard CGPreflightPostEventAccess(),
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return }
+        guard CGPreflightPostEventAccess() else { throw PasteFailure.permissionRequired }
+        let source = CGEventSource(stateID: .privateState)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { throw PasteFailure.unavailable }
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.postToPid(target.processIdentifier)

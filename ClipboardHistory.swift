@@ -347,7 +347,10 @@ final class ClipboardHistory {
         return plain
     }
 
-    func restore(_ entry: ClipboardEntry, plainTextOnly: Bool = false) throws {
+    func isCurrent(_ change: Int) -> Bool { board.changeCount == change }
+
+    @discardableResult
+    func restore(_ entry: ClipboardEntry, plainTextOnly: Bool = false) throws -> Int {
         try queue.sync {
             try autoreleasepool {
                 poll()
@@ -377,7 +380,9 @@ final class ClipboardHistory {
                 guard !items.isEmpty else { throw ArchiveError("没有找到这条剪贴板记录。") }
                 board.clearContents()
                 guard board.writeObjects(items) else { throw ArchiveError("无法写入剪贴板。") }
-                observed = board.changeCount
+                let change = board.changeCount
+                observed = change
+                return change
             }
         }
     }

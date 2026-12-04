@@ -1,6 +1,7 @@
 import AppKit
 import CoreLocation
 import CoreWLAN
+import OSLog
 import SwiftUI
 import SystemConfiguration
 
@@ -90,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let pasteAccess = CGPreflightPostEventAccess() ? "granted" : "missing"
+        Logger(subsystem: "local.kuokuo.wifiswitch", category: "paste").notice("Post event access: \(pasteAccess, privacy: .public)")
         let mainMenu = NSMenu()
         let edit = NSMenu(title: "编辑")
         for (title, action, key) in [("剪切", "cut:", "x"), ("拷贝", "copy:", "c"),
